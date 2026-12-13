@@ -24,13 +24,24 @@ class FrameMonitor : Choreographer.FrameCallback {
         Choreographer.getInstance().removeFrameCallback(this)
     }
 
+    fun reset() {
+        totalFrames = 0
+        slowFrames = 0
+        worstFrameMs = 0.0
+        previousFrameNanos = 0L
+    }
+
+    fun finishTest() {
+        // Keep the final sample available for the report; callbacks continue while the Activity is resumed.
+    }
+
     override fun doFrame(frameTimeNanos: Long) {
         if (!running) return
         if (previousFrameNanos != 0L) {
-            val durationMs = (frameTimeNanos - previousFrameNanos) / 1_000_000.0
+            val intervalMs = (frameTimeNanos - previousFrameNanos) / 1_000_000.0
             totalFrames++
-            if (durationMs > 32.0) slowFrames++
-            if (durationMs > worstFrameMs) worstFrameMs = durationMs
+            if (intervalMs > 32.0) slowFrames++
+            if (intervalMs > worstFrameMs) worstFrameMs = intervalMs
         }
         previousFrameNanos = frameTimeNanos
         Choreographer.getInstance().postFrameCallback(this)
