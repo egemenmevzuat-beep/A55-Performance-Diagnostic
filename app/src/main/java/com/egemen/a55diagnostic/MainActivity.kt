@@ -2,13 +2,9 @@ package com.egemen.a55diagnostic
 
 import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -48,108 +44,149 @@ private fun DiagnosticApp(frameMonitor: FrameMonitor) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var snapshot by remember { mutableStateOf<DiagnosticSnapshot?>(null) }
+    var usage by remember { mutableStateOf<List<AppUsageRow>>(emptyList()) }
+    var usageGranted by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
-    var testRunning by remember { mutableStateOf(false) }
-    var testFinished by remember { mutableStateOf(false) }
-    var secondsLeft by remember { mutableIntStateOf(20) }
+    var running by remember { mutableStateOf(false) }
+    var finished by remember { mutableStateOf(false) }
+    var secondsLeft by remember { mutableIntStateOf(30) }
 
     fun refresh() {
         scope.launch {
             loading = true
-            snapshot = withContext(Dispatchers.IO) { DeviceDiagnostics.capture(context) }
+            val result = withContext(Dispatchers.IO) {
+                DeviceDiagnostics.capture(context) to UsageDiagnostics.readLast24Hours(context)
+            }
+            snapshot = result.first
+            usage = result.second
+            usageGranted = UsageDiagnostics.hasAccess(context)
             loading = false
         }
     }
 
     LaunchedEffect(Unit) { refresh() }
-    LaunchedEffect(testRunning) {
-        if (testRunning) {
-            secondsLeft = 20
+    LaunchedEffect(running) {
+        if (running) {
+            secondsLeft = 30
             frameMonitor.reset()
-            repeat(20) {
-                delay(1_000)
-                secondsLeft = 19 - it
-            }
+            repeat(30) { delay(1_000); secondsLeft = 29 - it }
             frameMonitor.finishTest()
-            testRunning = false
-            testFinished = true
+            running = false
+            finished = true
+            refresh()
         }
     }
 
     MaterialTheme(colorScheme = lightColorScheme(primary = Green, background = Color(0xFFF2F5F3), surface = Color.White)) {
         Surface(Modifier.fillMaxSize(), color = Color(0xFFF2F5F3)) {
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text("A55 / TEŞHİS LABORATUVARI", color = Green, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Text("Performans kontrolü", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                Text("Cihaz: ${snapshot?.manufacturer ?: "Samsung"} ${snapshot?.model ?: "SM-A556E"}  •  Android ${snapshot?.androidVersion ?: "—"}", color = Muted)
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("A55 / PERFORMANS ANALİZİ", color = Green, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("Yavaşlığın kaynağını ara", color = Ink, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+                Text("Samsung ${snapshot?.model ?: "SM-A556E"} • Android ${snapshot?.androidVersion ?: "—"}", color = Muted)
 
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF173F37))) {
-                    Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Text("ÖLÇÜM YAKLAŞIMI", color = Color(0xFFB9D8CF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Text("Önce cihazın mevcut durumunu kaydet, sonra kontrollü akıcılık testini çalıştır.", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Uygulama ayar değiştirmez, RAM temizlemez ve uygulama kapatmaz.", color = Color(0xFFD1E1DC), fontSize = 12.sp)
+                    Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("OTOMATİK ÖN DEĞERLENDİRME", color = Color(0xFFB9D8CF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        val findings = snapshot?.let { DiagnosticAnalyzer.analyze(it) }.orEmpty()
+                        Text(if (loading) "Cihaz taranıyor…" else findings.firstOrNull()?.title ?: "Belirgin kaynak baskısı saptanmadı",
+                            color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (loading) "Ölçümler hazırlanıyor." else findings.firstOrNull()?.detail
+                            ?: "Bu sonuç yalnızca erişilebilen göstergeleri kapsar; kesin arıza tespiti değildir.",
+                            color = Color(0xFFD1E1DC), fontSize = 12.sp)
                     }
                 }
 
+                Text("BULGULAR", color = Green, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 snapshot?.let { s ->
-                    Metric("BELLEK", "${DeviceDiagnostics.formatBytes(context, s.availableRam)} kullanılabilir",
+                    val findings = DiagnosticAnalyzer.analyze(s)
+                    findings.forEach { Metric(it.severity, it.title, it.detail) }
+                    Metric("RAM", "${DeviceDiagnostics.formatBytes(context, s.availableRam)} kullanılabilir",
                         "${DeviceDiagnostics.formatBytes(context, s.totalRam)} toplam • düşük bellek: ${if (s.lowMemory) "Evet" else "Hayır"}")
                     Metric("DEPOLAMA", "${DeviceDiagnostics.formatBytes(context, s.availableStorage)} boş",
                         "${DeviceDiagnostics.formatBytes(context, s.totalStorage)} toplam")
-                    Metric("PİL / TERMAL", "${s.batteryPercent?.let { "$it%" } ?: "—"} • ${s.batteryTemperatureC?.let { String.format(Locale.getDefault(), "%.1f °C", it) } ?: "—"}",
-                        "Pil: ${s.batteryHealth} • termal: ${s.thermalStatus} • güç tasarrufu: ${if (s.powerSaveMode) "Açık" else "Kapalı"}")
-                    Metric("İŞLEMCİ / EKRAN", "${s.cores} çekirdek • ${s.cpuFrequencyMhz?.let { "$it MHz" } ?: "frekans yok"}",
-                        "Yonga: ${s.chipset} • ekran yenileme: ${s.refreshRateHz?.let { String.format(Locale.getDefault(), "%.0f Hz", it) } ?: "—"}")
-                } ?: Text(if (loading) "Cihaz bilgileri okunuyor…" else "Ölçüm alınamadı. Yeniden deneyin.", color = Muted)
+                    Metric("TERMAL / PİL", "${s.thermalStatus} • ${s.batteryTemperatureC?.let { String.format(Locale.getDefault(), "%.1f °C", it) } ?: "sıcaklık yok"}",
+                        "Pil ${s.batteryPercent?.let { "$it%" } ?: "—"} • sağlık: ${s.batteryHealth} • güç tasarrufu: ${if (s.powerSaveMode) "Açık" else "Kapalı"}")
+                    Metric("CPU / EKRAN", "${s.cores} çekirdek • ${s.cpuFrequencyMhz?.let { "$it MHz" } ?: "frekans okunamadı"}",
+                        "Yonga: ${s.chipset} • yenileme: ${s.refreshRateHz?.let { String.format(Locale.getDefault(), "%.0f Hz", it) } ?: "—"}")
+                } ?: Text(if (loading) "Ölçüm alınıyor…" else "Ölçüm alınamadı.", color = Muted)
 
                 Card {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("20 SANİYELİK AKICILIK TESTİ", color = Green, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Text("Test sırasında hareketli öğeyi izle. Ölçüm yalnızca bu uygulamanın ekrandaki kare aralıklarını kaydeder.", color = Muted, fontSize = 13.sp)
-                        Box(Modifier.fillMaxWidth().height(92.dp).background(Color(0xFFF1F5F2), MaterialTheme.shapes.large), contentAlignment = Alignment.Center) {
-                            if (testRunning) {
-                                val transition = rememberInfiniteTransition(label = "motion")
-                                val x by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(650), RepeatMode.Reverse), label = "x")
-                                Box(Modifier.offset(x = ((x - 0.5f) * 190).dp).size(22.dp).background(Green, CircleShape))
-                            } else {
-                                Text(if (testFinished) "Test tamamlandı" else "Test hazır", color = Muted)
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Text("SON 24 SAATTE UYGULAMA KULLANIMI", color = Green, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("Ekranda kullanım süresini gösterir; CPU veya pil tüketimini göstermez.",
+                            color = Muted, fontSize = 12.sp)
+                        if (!usageGranted) {
+                            Text("Ayrıntılı kullanım kaydı için Android'in özel Kullanım erişimi izni gerekir.",
+                                color = Ink, fontSize = 13.sp)
+                            Button(onClick = { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
+                                modifier = Modifier.fillMaxWidth()) { Text("Kullanım erişimini aç") }
+                        } else if (usage.isEmpty()) {
+                            Text("Son 24 saat için kullanım kaydı bulunamadı.", color = Muted)
+                        } else usage.take(8).forEachIndexed { index, row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("${index + 1}. ${row.label}", color = Ink, modifier = Modifier.weight(1f), fontSize = 13.sp)
+                                Text(row.durationLabel, color = Green, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                             }
                         }
-                        if (testRunning) Text("Kalan süre: $secondsLeft sn", color = Ink, fontWeight = FontWeight.SemiBold)
-                        if (testFinished || testRunning) {
-                            Text("Kare aralığı: ${frameMonitor.totalFrames} • 32 ms üzeri: ${frameMonitor.slowFrames} • en uzun: ${String.format(Locale.getDefault(), "%.1f ms", frameMonitor.worstFrameMs)}",
-                                color = Ink, fontSize = 13.sp)
+                    }
+                }
+
+                Card {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Text("30 SANİYELİK KARARLILIK TESTİ", color = Green, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("Yalnızca bu uygulamanın kare aralıklarını ölçer; One UI'yi doğrudan ölçmez.",
+                            color = Muted, fontSize = 12.sp)
+                        Box(Modifier.fillMaxWidth().height(72.dp).background(Color(0xFFF1F5F2), MaterialTheme.shapes.large),
+                            contentAlignment = Alignment.Center) {
+                            if (running) {
+                                val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "pulse")
+                                val size by transition.animateFloat(0.65f, 1f,
+                                    androidx.compose.animation.core.infiniteRepeatable(
+                                        androidx.compose.animation.core.tween(500),
+                                        androidx.compose.animation.core.RepeatMode.Reverse), label = "size")
+                                Box(Modifier.size((24 * size).dp).background(Green, CircleShape))
+                            } else Text(if (finished) "Test tamamlandı" else "Test hazır", color = Muted)
                         }
-                        Button(onClick = { if (!testRunning) { testFinished = false; testRunning = true } },
-                            enabled = !testRunning, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (testRunning) "Test sürüyor…" else if (testFinished) "Testi yeniden çalıştır" else "Testi başlat")
+                        if (running) Text("Kalan süre: $secondsLeft sn", color = Ink)
+                        if (finished) Text("Kare: ${frameMonitor.totalFrames} • 32 ms üzeri: ${frameMonitor.slowFrames} • en uzun: ${String.format(Locale.getDefault(), "%.1f ms", frameMonitor.worstFrameMs)}",
+                            color = Ink, fontSize = 12.sp)
+                        Button(onClick = { if (!running) { finished = false; running = true } },
+                            enabled = !running, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (running) "Test sürüyor…" else "Testi başlat")
                         }
                     }
                 }
 
                 Button(onClick = { refresh() }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (loading) "Ölçüm alınıyor…" else "Cihaz bilgilerini yenile")
+                    Text(if (loading) "Tarama yapılıyor…" else "Yeniden tara")
                 }
                 Button(onClick = {
                     val s = snapshot ?: return@Button
+                    val findings = DiagnosticAnalyzer.analyze(s)
                     val report = buildString {
-                        appendLine("A55 Performans Teşhis Raporu")
-                        appendLine("Ölçüm zamanı: ${s.capturedAt}")
+                        appendLine("A55 PERFORMANS NEDEN ANALİZİ 1.2.0")
+                        appendLine("Zaman: ${s.capturedAt}")
                         appendLine(s.toJson())
-                        appendLine()
-                        appendLine("20 saniyelik uygulama içi test: ${if (testFinished) "Tamamlandı" else "Çalıştırılmadı"}")
-                        appendLine("Kare aralığı: ${frameMonitor.totalFrames}, 32ms üzeri: ${frameMonitor.slowFrames}, en uzun: ${frameMonitor.worstFrameMs} ms")
-                        appendLine("Not: Bu kare ölçümü yalnızca teşhis uygulamasını kapsar; One UI veya diğer uygulamaları doğrudan ölçmez.")
+                        appendLine("\nOTOMATİK BULGULAR")
+                        findings.forEach { appendLine("[${it.severity}] ${it.title}: ${it.detail}") }
+                        appendLine("\nSON 24 SAAT UYGULAMA KULLANIMI (ekran süresi)")
+                        usage.take(10).forEach { appendLine("${it.label}: ${it.durationLabel}") }
+                        appendLine("\nUygulama içi kare testi: ${if (finished) "Tamamlandı" else "Yapılmadı"}")
+                        appendLine("Kare: ${frameMonitor.totalFrames}; 32ms üzeri: ${frameMonitor.slowFrames}; en uzun: ${frameMonitor.worstFrameMs} ms")
+                        appendLine("SINIRLAMA: Kullanım süresi CPU/pil tüketimi değildir. Android normal uygulamalara One UI'nin tüm kare sürelerini veya diğer uygulamaların gerçek zamanlı CPU tüketimini açmaz.")
                     }
-                    val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_SUBJECT, "A55 Performans Teşhis Raporu"); putExtra(Intent.EXTRA_TEXT, report) }
-                    context.startActivity(Intent.createChooser(send, "Raporu paylaş"))
-                }, enabled = snapshot != null, modifier = Modifier.fillMaxWidth()) { Text("Raporu paylaş") }
-
-                Text("Gizlilik: İnternet izni yok. Ölçümler cihazda yapılır. Test, sistem ayarlarına müdahale etmez.",
-                    color = Muted, fontSize = 12.sp)
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "A55 Performans Neden Analizi")
+                        putExtra(Intent.EXTRA_TEXT, report)
+                    }
+                    context.startActivity(Intent.createChooser(send, "Teşhis raporunu paylaş"))
+                }, enabled = snapshot != null, modifier = Modifier.fillMaxWidth()) {
+                    Text("Ayrıntılı teşhis raporunu paylaş")
+                }
+                Text("Gizlilik: Ölçümler cihazda yapılır. İnternet bağlantısı veya otomatik temizlik yoktur. Kullanım erişimi isteğe bağlıdır.",
+                    color = Muted, fontSize = 11.sp)
             }
         }
     }
@@ -158,9 +195,9 @@ private fun DiagnosticApp(frameMonitor: FrameMonitor) {
 @Composable
 private fun Metric(title: String, primary: String, secondary: String) {
     Card {
-        Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            Text(primary, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(primary, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             Text(secondary, color = Muted, fontSize = 12.sp)
         }
     }
