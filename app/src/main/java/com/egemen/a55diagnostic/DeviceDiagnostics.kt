@@ -88,7 +88,7 @@ object DeviceDiagnostics {
             manufacturer = Build.MANUFACTURER ?: "Bilinmiyor",
             androidVersion = Build.VERSION.RELEASE ?: "Bilinmiyor",
             sdk = Build.VERSION.SDK_INT,
-            chipset = Build.SOC_MODEL.takeIf { Build.VERSION.SDK_INT >= 31 && it.isNotBlank() } ?: Build.HARDWARE,
+            chipset = if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL.takeIf { it.isNotBlank() } ?: Build.HARDWARE else Build.HARDWARE,
             cores = Runtime.getRuntime().availableProcessors(),
             totalRam = memory.totalMem,
             availableRam = memory.availMem,
