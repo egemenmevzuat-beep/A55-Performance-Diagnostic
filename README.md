@@ -9,6 +9,9 @@ Samsung Galaxy A55 için root gerektirmeyen, hafif Android performans teşhis uy
 - Pil seviyesi, sağlık durumu ve pil sıcaklığı (Android'in sağladığı değerler)
 - Android termal durumu (desteklenen sürümlerde)
 - Uygulama ekrandayken kare süreleri ve uzun kare sayısı
+- Kontrollü 3 saniyelik CPU testi ve test süresince RAM örneklemesi
+- 16 MB geçici dosyayla dahili depolama okuma/yazma hızı ve SHA-256 doğrulaması
+- Test dosyası otomatik silinir; kişisel dosyalar okunmaz
 - İsteğe bağlı JSON raporu paylaşımı
 
 ## Sınırlar ve gizlilik
