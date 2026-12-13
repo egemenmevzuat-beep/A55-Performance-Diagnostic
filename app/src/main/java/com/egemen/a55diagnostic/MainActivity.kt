@@ -51,6 +51,9 @@ private fun DiagnosticApp(frameMonitor: FrameMonitor) {
     var running by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
     var secondsLeft by remember { mutableIntStateOf(30) }
+    var stressRunning by remember { mutableStateOf(false) }
+    var stressResult by remember { mutableStateOf<StressTestResult?>(null) }
+    var stressError by remember { mutableStateOf<String?>(null) }
 
     fun refresh() {
         scope.launch {
@@ -114,6 +117,40 @@ private fun DiagnosticApp(frameMonitor: FrameMonitor) {
 
                 Card {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Text("YÜK ALTINDA PERFORMANS TESTİ", color = Green, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("3 saniyelik işlemci testi ve 16 MB geçici depolama okuma-yazma testi. Test dosyası otomatik silinir. Telefon ayarları ve kişisel dosyalar değiştirilmez.",
+                            color = Muted, fontSize = 12.sp)
+                        stressResult?.let { result ->
+                            Metric("İŞLEMCİ", "${result.cpuIterationsPerSecond} işlem/sn",
+                                "${result.cpuDurationMs} ms • testte en düşük RAM: ${DeviceDiagnostics.formatBytes(context, result.minAvailableRamBytes)}")
+                            Metric("DEPOLAMA", "Yazma %.1f / Okuma %.1f MB/sn".format(result.storageWriteMbPerSecond, result.storageReadMbPerSecond),
+                                "16 MB veri doğrulaması: ${if (result.storageVerified) "Başarılı" else "Başarısız"}")
+                            Text("Isı: ${result.thermalStart} → ${result.thermalEnd}", color = Ink, fontSize = 12.sp)
+                        }
+                        stressError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+                        Button(onClick = {
+                            if (!stressRunning) {
+                                stressRunning = true
+                                stressError = null
+                                stressResult = null
+                                scope.launch {
+                                    try {
+                                        stressResult = PerformanceStressTest.run(context)
+                                    } catch (e: Exception) {
+                                        stressError = "Test tamamlanamadı: ${e.message ?: "beklenmeyen hata"}"
+                                    } finally {
+                                        stressRunning = false
+                                    }
+                                }
+                            }
+                        }, enabled = !stressRunning, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (stressRunning) "Performans ölçülüyor…" else "İşlemci ve depolama testini başlat")
+                        }
+                    }
+                }
+
+                Card {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         Text("SON 24 SAATTE UYGULAMA KULLANIMI", color = Green, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         Text("Ekranda kullanım süresini gösterir; CPU veya pil tüketimini göstermez.",
                             color = Muted, fontSize = 12.sp)
@@ -166,11 +203,12 @@ private fun DiagnosticApp(frameMonitor: FrameMonitor) {
                     val s = snapshot ?: return@Button
                     val findings = DiagnosticAnalyzer.analyze(s)
                     val report = buildString {
-                        appendLine("A55 PERFORMANS NEDEN ANALİZİ 1.2.0")
+                        appendLine("A55 PERFORMANS NEDEN ANALİZİ 1.3.0")
                         appendLine("Zaman: ${s.capturedAt}")
                         appendLine(s.toJson())
                         appendLine("\nOTOMATİK BULGULAR")
                         findings.forEach { appendLine("[${it.severity}] ${it.title}: ${it.detail}") }
+                        stressResult?.let { appendLine("\nYÜK ALTINDA TEST SONUÇLARI\n${it.toReport()}") }
                         appendLine("\nSON 24 SAAT UYGULAMA KULLANIMI (ekran süresi)")
                         usage.take(10).forEach { appendLine("${it.label}: ${it.durationLabel}") }
                         appendLine("\nUygulama içi kare testi: ${if (finished) "Tamamlandı" else "Yapılmadı"}")
